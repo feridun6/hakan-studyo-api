@@ -41,7 +41,6 @@ def extract_from_link():
     with tempfile.TemporaryDirectory() as tmpdir:
         out_tmpl = os.path.join(tmpdir, "audio.%(ext)s")
 
-        # Eğer Render Environment Variables içine YT_COOKIES eklendiyse kullan
         cookie_env = os.environ.get("YT_COOKIES", "").strip()
         cookie_path = None
         if cookie_env:
@@ -50,25 +49,22 @@ def extract_from_link():
                 cf.write(cookie_env)
 
         ydl_opts = {
-            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "format": "bestaudio/best",
             "outtmpl": out_tmpl,
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
-            "max_filesize": 35 * 1024 * 1024,
-            "extractor_args": {
-                "youtube": {
-                    "player_client": ["android_vr", "ios", "mweb"],
-                    "player_skip": ["webpage", "configs"]
-                }
-            },
-            "http_headers": {
-                "User-Agent": "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            }
+            "max_filesize": 45 * 1024 * 1024,
         }
 
         if cookie_path:
             ydl_opts["cookiefile"] = cookie_path
+        else:
+            ydl_opts["extractor_args"] = {
+                "youtube": {
+                    "player_client": ["android_vr", "ios", "mweb"]
+                }
+            }
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
