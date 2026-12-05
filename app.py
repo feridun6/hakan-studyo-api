@@ -40,6 +40,15 @@ def extract_from_link():
 
     with tempfile.TemporaryDirectory() as tmpdir:
         out_tmpl = os.path.join(tmpdir, "audio.%(ext)s")
+
+        # Eğer Render Environment Variables içine YT_COOKIES eklendiyse kullan
+        cookie_env = os.environ.get("YT_COOKIES", "").strip()
+        cookie_path = None
+        if cookie_env:
+            cookie_path = os.path.join(tmpdir, "cookies.txt")
+            with open(cookie_path, "w", encoding="utf-8") as cf:
+                cf.write(cookie_env)
+
         ydl_opts = {
             "format": "bestaudio[ext=m4a]/bestaudio/best",
             "outtmpl": out_tmpl,
@@ -47,7 +56,19 @@ def extract_from_link():
             "no_warnings": True,
             "noplaylist": True,
             "max_filesize": 35 * 1024 * 1024,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android_vr", "ios", "mweb"],
+                    "player_skip": ["webpage", "configs"]
+                }
+            },
+            "http_headers": {
+                "User-Agent": "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            }
         }
+
+        if cookie_path:
+            ydl_opts["cookiefile"] = cookie_path
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -55,7 +76,7 @@ def extract_from_link():
                 raw_title = info.get("title") or ""
                 downloaded_file = ydl.prepare_filename(info)
         except Exception as e:
-            return jsonify({"error": f"Videodan ses alınamadı (link gizli veya engelli olabilir): {str(e)}"}), 400
+            return jsonify({"error": f"Videodan ses alınamadı: {str(e)}"}), 400
 
         if not os.path.exists(downloaded_file):
             files = os.listdir(tmpdir)
