@@ -22,9 +22,49 @@ def clean_video_title(raw_title):
             cleaned = parts[-1]
     return re.sub(r'\s+', ' ', cleaned).strip(" -|•")
 
+def extract_video_id(url):
+    m = re.search(r'(?:v=|\/shorts\/|youtu\.be\/)([0-9A-Za-z_-]{11})', url)
+    return m.group(1) if m else None
+
+def download_via_piped(video_id, tmpdir):
+    instances = [
+        "https://pipedapi.kavin.rocks",
+        "https://pipedapi.adminforge.de",
+        "https://api.piped.private.coffee",
+        "https://pipedapi.ducks.party"
+    ]
+    for base in instances:
+        try:
+            r = requests.get(f"{base}/streams/{video_id}", timeout=12)
+            if not r.ok:
+                continue
+            data = r.json()
+            title = data.get("title") or ""
+            streams = data.get("audioStreams") or []
+            if not streams:
+                continue
+            streams.sort(key=lambda x: x.get("bitrate", 0))
+            audio_url = streams[0].get("url")
+            if not audio_url:
+                continue
+            audio_resp = requests.get(audio_url, timeout=45)
+            if audio_resp.ok and len(audio_resp.content) > 10000:
+                out_path = os.path.join(tmpdir, "piped_audio.m4a")
+                with open(out_path, "wb") as f:
+                    f.write(audio_resp.content)
+                return out_path, title
+        except Exception:
+            continue
+    return None, ""
+
 @app.route("/", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "service": "HAKAN TOPAK Söz Stüdyosu Bulut Motoru"})
+    cookie_loaded = bool(os.environ.get("YT_COOKIES_B64") or os.environ.get("YT_COOKIES"))
+    return jsonify({
+        "status": "ok",
+        "service": "HAKAN TOPAK Söz Stüdyosu Bulut Motoru",
+        "cookies_active": cookie_loaded
+    })
 
 @app.route("/extract", methods=["POST"])
 def extract_from_link():
@@ -39,15 +79,35 @@ def extract_from_link():
         return jsonify({"error": "Gemini API anahtarı bulunamadı. Ayarlardan kaydedin."}), 400
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        out_tmpl = os.path.join(tmpdir, "audio.%(ext)s")
+        downloaded_file = None
+        raw_title = ""
+        last_err = ""
 
-        cookie_env = os.environ.get("YT_COOKIES", "").strip()
+        # Çerez okuma (hem Base64 hem düz metin destekli)
         cookie_path = None
-        if cookie_env:
-            cookie_path = os.path.join(tmpdir, "cookies.txt")
-            with open(cookie_path, "w", encoding="utf-8") as cf:
-                cf.write(cookie_env)
+        b64_env = os.environ.get("YT_COOKIES_B64", "").strip()
+        raw_env = os.environ.get("YT_COOKIES", "").strip()
 
+        if b64_env:
+            try:
+                decoded = base64.b64decode(b64_env).decode("utf-8", errors="ignore")
+                cookie_path = os.path.join(tmpdir, "cookies.txt")
+                with open(cookie_path, "w", encoding="utf-8", newline="\n") as cf:
+                    cf.write(decoded)
+            except Exception:
+                cookie_path = None
+        elif raw_env:
+            # Tek satıra sıkışmış çerezleri otomatik düzelt
+            fixed_lines = []
+            for line in raw_env.splitlines():
+                line = line.strip()
+                if line:
+                    fixed_lines.append(line)
+            cookie_path = os.path.join(tmpdir, "cookies.txt")
+            with open(cookie_path, "w", encoding="utf-8", newline="\n") as cf:
+                cf.write("\n".join(fixed_lines) + "\n")
+
+        out_tmpl = os.path.join(tmpdir, "audio.%(ext)s")
         ydl_opts = {
             "format": "bestaudio/best",
             "outtmpl": out_tmpl,
@@ -56,29 +116,31 @@ def extract_from_link():
             "noplaylist": True,
             "max_filesize": 45 * 1024 * 1024,
         }
-
         if cookie_path:
             ydl_opts["cookiefile"] = cookie_path
-        else:
-            ydl_opts["extractor_args"] = {
-                "youtube": {
-                    "player_client": ["android_vr", "ios", "mweb"]
-                }
-            }
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=True)
                 raw_title = info.get("title") or ""
-                downloaded_file = ydl.prepare_filename(info)
+                candidate = ydl.prepare_filename(info)
+                if os.path.exists(candidate):
+                    downloaded_file = candidate
+                else:
+                    files = [f for f in os.listdir(tmpdir) if not f.endswith(".txt")]
+                    if files:
+                        downloaded_file = os.path.join(tmpdir, files[0])
         except Exception as e:
-            return jsonify({"error": f"Videodan ses alınamadı: {str(e)}"}), 400
+            last_err = str(e)
 
-        if not os.path.exists(downloaded_file):
-            files = os.listdir(tmpdir)
-            if not files:
-                return jsonify({"error": "Ses dosyası indirilemedi."}), 400
-            downloaded_file = os.path.join(tmpdir, files[0])
+        # Yedek Motor: yt-dlp engellenirse YouTube ID üzerinden doğrudan ses aynası kullan
+        if not downloaded_file:
+            vid = extract_video_id(url)
+            if vid:
+                downloaded_file, raw_title = download_via_piped(vid, tmpdir)
+
+        if not downloaded_file or not os.path.exists(downloaded_file):
+            return jsonify({"error": f"Videodan ses alınamadı: {last_err}"}), 400
 
         ext = os.path.splitext(downloaded_file)[1].lower()
         mime_map = {
