@@ -52,7 +52,7 @@ Kurallar:
 2. Enstrümantal ara nağmeleri [Ara Nağme] veya boşlukla ayır, sahnede kolay okunacak şekilde kıta kıta düzenle.
 {f"Yöre / Sanatçı ipucu: {hint}" if hint else ""}"""
 
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
 
     # 1. DURUM: YOUTUBE LİNKİ -> İndirme yok, çerez yok, bot hatası yok! Doğrudan Gemini'ye gider.
     if is_youtube_url(url):
